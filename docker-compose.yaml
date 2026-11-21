@@ -1,0 +1,86 @@
+# ==============================================================================
+# ViralSense MLOps - Docker Compose Multi-Service Orchestration Manifest
+# Mengorkestrasi:
+#   1. mlflow-server : Server Pelacakan Metadata & Model Registry (Port 5000)
+#   2. api-service   : Layanan Inferensi REST API FastAPI (Port 8000)
+# Jaringan : Custom Bridge Network (viralsense-network) untuk Service Discovery
+# Volume   : Persistent Volumes untuk Metadata SQLite & Model Artifacts
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # Layanan 1: MLflow Tracking Server & Model Registry
+  # ----------------------------------------------------------------------------
+  mlflow-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: viralsense-mlflow:latest
+    container_name: viralsense-mlflow-server
+    command: >
+      mlflow server
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+      --host 0.0.0.0
+      --port 5000
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+      - ./mlruns:/mlflow/artifacts
+      - ./mlflow.db:/mlflow/mlflow.db
+    networks:
+      - viralsense-network
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # Layanan 2: API Inferensi Model Machine Learning (FastAPI)
+  # ----------------------------------------------------------------------------
+  api-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: viralsense-api:latest
+    container_name: viralsense-api-service
+    command: uvicorn src.api.app:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MODEL_NAME=ViralSense-ViralityClassifier
+      - MODEL_STAGE=Production
+      - HOST=0.0.0.0
+      - PORT=8000
+    depends_on:
+      mlflow-server:
+        condition: service_healthy
+    volumes:
+      - ./config:/app/config:ro
+      - ./models:/app/models:ro
+    networks:
+      - viralsense-network
+    restart: unless-stopped
+
+# ------------------------------------------------------------------------------
+# Konfigurasi Jaringan Custom Bridge
+# Memungkinkan Service Discovery otomatis antar kontainer via DNS internal
+# ------------------------------------------------------------------------------
+networks:
+  viralsense-network:
+    name: viralsense-network
+    driver: bridge
+
+# ------------------------------------------------------------------------------
+# Konfigurasi Persistent Storage (Volumes)
+# Menjamin integritas basis data metadata dan artefak model tidak hilang
+# saat kontainer dimatikan / restart
+# ------------------------------------------------------------------------------
+volumes:
+  mlflow_data:
+    name: viralsense_mlflow_data

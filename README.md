@@ -377,6 +377,103 @@ ViralSense enforces the core MLOps paradigm **"Code as a Trigger"** through an a
 
 ---
 
+## 9. Multi-Service Container Orchestration with Docker Compose (LK-08)
+
+ViralSense encapsulates and orchestrates its production Machine Learning system into an isolated, multi-service architecture using **Docker Compose**. The orchestration topology coordinates the **MLflow Tracking & Model Registry Server** (`mlflow-server`) and the **FastAPI Inference Engine** (`api-service`) through an internal custom bridge network with persistent volume mounts.
+
+```mermaid
+flowchart LR
+    Client["Client / HTTP Request"] -->|POST :8000/predict| API["api-service<br/>(FastAPI Serving)"]
+    Admin["ML Engineer / Browser"] -->|HTTP :5000| MLFlow["mlflow-server<br/>(Tracking & Registry)"]
+    API -->|Service Discovery:<br/>http://mlflow-server:5000| MLFlow
+    MLFlow -->|State Persistence| Vol1[("Volume: mlflow_data<br/>(SQLite DB & Artifacts)")]
+    API -->|Read Config| Vol2[("Mount: ./config & ./models")]
+```
+
+### Architecture Highlights
+* **Services**:
+  - `mlflow-server` (Port `5000:5000`): Serves experiment tracking metadata and the model registry backend (`sqlite:////mlflow/mlflow.db`).
+  - `api-service` (Port `8000:8000`): High-performance RESTful API serving model inference from the `Production` registry stage with sub-5ms latency.
+* **Custom Bridge Network (`viralsense-network`)**: Enables automatic container DNS service discovery (`http://mlflow-server:5000`).
+* **Persistent Storage**: Named volume `mlflow_data` and bind mounts (`./mlruns` and `./mlflow.db`) prevent state loss when containers restart.
+* **Dependency Ordering (`depends_on`)**: The API service utilizes `condition: service_healthy` to ensure the tracking server is fully ready before initiating model retrieval.
+
+### Orchestration Commands
+
+#### 1. Start the Entire Multi-Service Stack
+Launch all services in detached mode with a single command:
+```bash
+docker compose up -d --build
+```
+
+#### 2. Inspect Running Container Status
+Verify both services are running and healthy:
+```bash
+docker compose ps
+```
+Expected output:
+```text
+NAME                       IMAGE                      COMMAND                  SERVICE          STATUS                    PORTS
+viralsense-mlflow-server   viralsense-mlflow:latest   "mlflow server --ba..."   mlflow-server    Up (healthy)              0.0.0.0:5000->5000/tcp
+viralsense-api-service     viralsense-api:latest      "uvicorn src.api.app..." api-service      Up (healthy)              0.0.0.0:8000->8000/tcp
+```
+
+#### 3. Verify Health Check & Model Metadata
+Check that the API successfully pulled the Production model from the tracking server:
+```bash
+# Health Check
+curl -s http://localhost:8000/health | jq .
+
+# Active Model Information & Signature
+curl -s http://localhost:8000/model-info | jq .
+```
+
+#### 4. Execute Real-Time Model Inference
+Send a sample short-form video payload to test virality prediction:
+```bash
+# Test Viral Prediction (High Engagement Short)
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{
+    "duration_seconds": 15,
+    "video_age_hours": 4.5,
+    "engagement_rate": 0.125,
+    "comment_to_like_ratio": 0.18,
+    "caption_length": 95,
+    "word_count": 14,
+    "has_hook_question": 1
+  }'
+```
+Expected response:
+```json
+{
+  "is_viral": 1,
+  "virality_probability": 0.9119,
+  "prediction_label": "Viral",
+  "latency_ms": 4.402,
+  "model_version": "v2",
+  "model_stage": "Production",
+  "timestamp": "2026-11-21T11:16:44.579934"
+}
+```
+
+#### 5. View Aggregated Logs
+Monitor live logs across all orchestrated services:
+```bash
+docker compose logs -f
+```
+
+#### 6. Stop and Clean Up Services
+Gracefully stop all containers while preserving data volumes:
+```bash
+docker compose down
+```
+
+> [!NOTE]
+> Complete technical documentation and container communication screenshots are available in **[docs/docker_orchestration_report.pdf](docs/docker_orchestration_report.pdf)** and **[docs/docker_orchestration_report.md](docs/docker_orchestration_report.md)**.
+
+---
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
