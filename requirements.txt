@@ -10,5 +10,7 @@ yt-dlp
 pyyaml
 pyarrow
 dvc-s3
+matplotlib
+docker
 pytest>=7.0.0
 reportlab>=4.0.0

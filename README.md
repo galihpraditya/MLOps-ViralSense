@@ -474,6 +474,139 @@ docker compose down
 
 ---
 
+## 10. MLflow Model Serving, Containerization & Horizontal Scaling (LK-10)
+
+ViralSense operationalizes the `Production` model registered in the MLflow Model Registry as a scalable REST API using **MLflow Models** (`mlflow models serve` and `mlflow models build-docker`) combined with **Docker Compose Horizontal Scaling** (`deploy: replicas: 3`) behind an **Nginx** reverse proxy load balancer.
+
+### Architecture Overview
+
+```mermaid
+flowchart LR
+    Client["Client / curl / Postman"] -->|POST :8080/invocations| LB["nginx-lb<br/>(Load Balancer :8080)"]
+    LB -->|Round-Robin DNS| R1["api-service-1<br/>(MLflow Serving :8080)"]
+    LB -->|Round-Robin DNS| R2["api-service-2<br/>(MLflow Serving :8080)"]
+    LB -->|Round-Robin DNS| R3["api-service-3<br/>(MLflow Serving :8080)"]
+    Admin["ML Engineer / Browser"] -->|HTTP :5000| MLFlow["mlflow-server<br/>(Tracking & Registry)"]
+```
+
+### 1. Local Model Serving (`mlflow models serve`)
+
+Ensure the champion model is in the `Production` stage inside the MLflow Model Registry, then serve it locally:
+
+```bash
+# Verify Production model in MLflow Model Registry
+python src/models/registry_manager.py --list
+
+# Serve the Production model locally on port 5001 (avoiding port 5000 if MLflow UI is running)
+MLFLOW_TRACKING_URI=sqlite:///mlflow.db mlflow models serve \
+  -m "models:/ViralSense-ViralityClassifier/Production" \
+  --host 0.0.0.0 \
+  --port 5001 \
+  --env-manager local
+```
+
+Test the local serving endpoint (`/ping` and `/invocations`):
+```bash
+# Health check
+curl -i http://localhost:5001/ping
+
+# Prediction request (MLflow dataframe_split format)
+curl -X POST http://localhost:5001/invocations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dataframe_split": {
+      "columns": [
+        "duration_seconds",
+        "video_age_hours",
+        "engagement_rate",
+        "comment_to_like_ratio",
+        "caption_length",
+        "word_count",
+        "has_hook_question"
+      ],
+      "data": [
+        [15, 4.5, 0.125, 0.18, 95, 14, 1],
+        [58, 144.0, 0.008, 0.015, 210, 32, 0]
+      ]
+    }
+  }'
+```
+
+### 2. Model Containerization (`mlflow models build-docker`)
+
+Package the `Production` model into a self-contained Docker image before starting Docker Compose:
+
+```bash
+MLFLOW_TRACKING_URI=sqlite:///mlflow.db mlflow models build-docker \
+  -m "models:/ViralSense-ViralityClassifier/Production" \
+  -n "viralsense-mlflow-model:latest"
+```
+
+### 3. Horizontal Scaling with Docker Compose (`replicas: 3`)
+
+`docker-compose.yaml` configures `api-service` with `deploy: replicas: 3` (no static `container_name` or conflicting host port bindings) and exposes traffic through `nginx-lb` on port `8080`:
+
+```bash
+# Start all services including 3 replicas of api-service and nginx-lb
+docker compose up -d
+
+# Verify all 3 model replicas are running and healthy
+docker compose ps
+```
+
+### 4. Accessing the Scaled API Endpoint
+
+All client requests are routed to `http://localhost:8080` and automatically load-balanced across the active `api-service` replicas:
+
+```bash
+# Check load-balanced model server health
+curl -i http://localhost:8080/ping
+
+# Send prediction request to the scaled MLflow API
+curl -X POST http://localhost:8080/invocations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dataframe_split": {
+      "columns": [
+        "duration_seconds",
+        "video_age_hours",
+        "engagement_rate",
+        "comment_to_like_ratio",
+        "caption_length",
+        "word_count",
+        "has_hook_question"
+      ],
+      "data": [
+        [15, 4.5, 0.125, 0.18, 95, 14, 1]
+      ]
+    }
+  }'
+```
+Expected response:
+```json
+{"predictions": [1]}
+```
+
+### 5. Dynamic Replica Scaling
+
+You can scale the number of `api-service` containers up or down dynamically without modifying configuration files or rebuilding images:
+
+```bash
+# Scale up dynamically from 3 replicas to 5 replicas
+docker compose up -d --scale api-service=5
+
+# Verify the 5 running replicas
+docker compose ps
+
+# Scale back down to 3 replicas
+docker compose up -d --scale api-service=3
+```
+
+> [!TIP]
+> `nginx-lb` uses Docker's embedded DNS resolver (`127.0.0.11` with `valid=5s`), so newly scaled replicas automatically receive traffic within seconds without restarting Nginx. To make a new replica count permanent, update `deploy.replicas` in `docker-compose.yaml`.
+
+---
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

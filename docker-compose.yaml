@@ -1,8 +1,9 @@
 # ==============================================================================
-# ViralSense MLOps - Docker Compose Multi-Service Orchestration Manifest
+# ViralSense MLOps - Docker Compose Multi-Service & Horizontal Scaling Manifest
 # Mengorkestrasi:
 #   1. mlflow-server : Server Pelacakan Metadata & Model Registry (Port 5000)
-#   2. api-service   : Layanan Inferensi REST API FastAPI (Port 8000)
+#   2. api-service   : Layanan MLflow Model Serving (3 Replika, Internal Port 8080)
+#   3. nginx-lb      : Load Balancer / Reverse Proxy untuk 3+ Replika (Port 8080)
 # Jaringan : Custom Bridge Network (viralsense-network) untuk Service Discovery
 # Volume   : Persistent Volumes untuk Metadata SQLite & Model Artifacts
 # ==============================================================================
@@ -40,29 +41,42 @@ services:
     restart: unless-stopped
 
   # ----------------------------------------------------------------------------
-  # Layanan 2: API Inferensi Model Machine Learning (FastAPI)
+  # Layanan 2: API Inferensi Model MLflow (Horizontal Scaling - 3 Replika)
+  # Image dibangun menggunakan:
+  #   mlflow models build-docker -m "models:/ViralSense-ViralityClassifier/Production" -n "viralsense-mlflow-model:latest"
   # ----------------------------------------------------------------------------
   api-service:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: viralsense-api:latest
-    container_name: viralsense-api-service
-    command: uvicorn src.api.app:app --host 0.0.0.0 --port 8000
-    ports:
-      - "8000:8000"
+    image: viralsense-mlflow-model:latest
+    expose:
+      - "8080"
     environment:
-      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
-      - MODEL_NAME=ViralSense-ViralityClassifier
-      - MODEL_STAGE=Production
-      - HOST=0.0.0.0
-      - PORT=8000
-    depends_on:
-      mlflow-server:
-        condition: service_healthy
+      - MLFLOW_DISABLE_AGENT_HINT=1
+      - MLFLOW_MODELS_WORKERS=1
+    deploy:
+      replicas: 3
+    networks:
+      - viralsense-network
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # Layanan 3: Load Balancer (Nginx) untuk Distribusi Beban ke Seluruh Replika
+  # ----------------------------------------------------------------------------
+  nginx-lb:
+    image: nginx:alpine
+    container_name: viralsense-nginx-lb
+    ports:
+      - "8080:80"
     volumes:
-      - ./config:/app/config:ro
-      - ./models:/app/models:ro
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api-service:
+        condition: service_healthy
     networks:
       - viralsense-network
     restart: unless-stopped

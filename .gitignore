@@ -239,6 +239,8 @@ mlflow.db-journal
 *.pkl
 *.joblib
 *.pdf
+*.docx
 docs/*.pdf
+docs/*.docx
 !docs/docker_orchestration_report.pdf
 
