@@ -1,0 +1,24 @@
+# ==============================================================================
+# Konfigurasi Prometheus Scraper - ViralSense MLOps Monitoring
+# Menggunakan DNS Service Discovery (dns_sd_configs) untuk menemukan dan melakukan
+# scraping otomatis ke seluruh replika kontainer api-service pada viralsense-network.
+# ==============================================================================
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "viralsense-api"
+    metrics_path: "/metrics"
+    scrape_interval: 5s
+    dns_sd_configs:
+      - names:
+          - "api-service"
+        type: "A"
+        port: 8080
+        refresh_interval: 10s

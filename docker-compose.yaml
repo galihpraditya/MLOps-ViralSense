@@ -1,11 +1,13 @@
 # ==============================================================================
-# ViralSense MLOps - Docker Compose Multi-Service & Horizontal Scaling Manifest
+# ViralSense MLOps - Docker Compose Multi-Service, Scaling & Monitoring Manifest
 # Mengorkestrasi:
 #   1. mlflow-server : Server Pelacakan Metadata & Model Registry (Port 5000)
-#   2. api-service   : Layanan MLflow Model Serving (3 Replika, Internal Port 8080)
+#   2. api-service   : Layanan Inferensi FastAPI + Prometheus /metrics (3 Replika, Port 8080)
 #   3. nginx-lb      : Load Balancer / Reverse Proxy untuk 3+ Replika (Port 8080)
+#   4. prometheus    : Time-Series Metrics Scraper & Alerting Engine (Port 9091 -> 9090)
+#   5. grafana       : Dashboard Observabilitas & Deteksi Data Drift (Port 3001 -> 3000)
 # Jaringan : Custom Bridge Network (viralsense-network) untuk Service Discovery
-# Volume   : Persistent Volumes untuk Metadata SQLite & Model Artifacts
+# Volume   : Persistent Volumes untuk MLflow, Prometheus TSDB, dan Grafana State
 # ==============================================================================
 
 services:
@@ -41,19 +43,32 @@ services:
     restart: unless-stopped
 
   # ----------------------------------------------------------------------------
-  # Layanan 2: API Inferensi Model MLflow (Horizontal Scaling - 3 Replika)
-  # Image dibangun menggunakan:
-  #   mlflow models build-docker -m "models:/ViralSense-ViralityClassifier/Production" -n "viralsense-mlflow-model:latest"
+  # Layanan 2: API Inferensi Model MLflow + Prometheus /metrics (3 Replika)
   # ----------------------------------------------------------------------------
   api-service:
-    image: viralsense-mlflow-model:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: viralsense-api:latest
+    command: uvicorn src.api.app:app --host 0.0.0.0 --port 8080
     expose:
       - "8080"
     environment:
       - MLFLOW_DISABLE_AGENT_HINT=1
-      - MLFLOW_MODELS_WORKERS=1
+      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MODEL_NAME=ViralSense-ViralityClassifier
+      - MODEL_STAGE=Production
+      - HOST=0.0.0.0
+      - PORT=8080
     deploy:
       replicas: 3
+    volumes:
+      - ./config:/app/config:ro
+      - ./models:/app/models:ro
+      - ./mlruns:/app/mlruns:ro
+    depends_on:
+      mlflow-server:
+        condition: service_healthy
     networks:
       - viralsense-network
     healthcheck:
@@ -81,6 +96,66 @@ services:
       - viralsense-network
     restart: unless-stopped
 
+  # ----------------------------------------------------------------------------
+  # Layanan 4: Prometheus (Scraper Metrik Model & Infrastruktur)
+  # Host port 9091 dipetakan ke internal 9090 untuk menghindari bentrok port lokal
+  # ----------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.50.0
+    container_name: viralsense-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      api-service:
+        condition: service_healthy
+    networks:
+      - viralsense-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # Layanan 5: Grafana (Visualisasi Dashboard Observabilitas & Drift)
+  # Host port 3001 dipetakan ke internal 3000 untuk menghindari bentrok port lokal
+  # ----------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:10.3.3
+    container_name: viralsense-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks:
+      - viralsense-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
 # ------------------------------------------------------------------------------
 # Konfigurasi Jaringan Custom Bridge
 # Memungkinkan Service Discovery otomatis antar kontainer via DNS internal
@@ -92,9 +167,12 @@ networks:
 
 # ------------------------------------------------------------------------------
 # Konfigurasi Persistent Storage (Volumes)
-# Menjamin integritas basis data metadata dan artefak model tidak hilang
-# saat kontainer dimatikan / restart
+# Menjamin integritas basis data MLflow, metrik Prometheus, dan dashboard Grafana
 # ------------------------------------------------------------------------------
 volumes:
   mlflow_data:
     name: viralsense_mlflow_data
+  prometheus_data:
+    name: viralsense_prometheus_data
+  grafana_data:
+    name: viralsense_grafana_data

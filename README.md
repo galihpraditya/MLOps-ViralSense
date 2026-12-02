@@ -607,6 +607,54 @@ docker compose up -d --scale api-service=3
 
 ---
 
+## 11. Proactive Model Observability with Prometheus & Grafana
+
+ViralSense extends its 3-replica serving stack with automated metrics scraping (**Prometheus v2.50.0**) and real-time visualization (**Grafana 10.3.3**) to bridge technical metrics from LK-01 (latency, throughput, CPU/RAM, and prediction quality) into production dashboards.
+
+### Monitoring Architecture & Service Discovery
+
+* **`api-service` (`/metrics`)**: Each of the 3 FastAPI inference replicas exposes Prometheus metrics via `prometheus-client` alongside `/predict`, `/predict/batch`, `/ping`, and `/invocations`.
+* **`prometheus` (`http://localhost:9091`)**: Configured via [`prometheus.yml`](prometheus.yml) using `dns_sd_configs` on `api-service:8080` (`scrape_interval: 5s`), automatically discovering and scraping all active container replicas (`3/3 UP`).
+* **`grafana` (`http://localhost:3001`)**: Auto-provisioned via [`monitoring/grafana/provisioning/`](monitoring/grafana/provisioning/) with the **ViralSense MLOps - Model Serving & Observability** dashboard connected to Prometheus.
+
+### Exposed Metrics & Dashboard Panels
+
+| Category | Prometheus Metric | Purpose |
+| :--- | :--- | :--- |
+| **Inference Latency** | `viralsense_inference_latency_seconds` | Tracks P50, P95, and P99 latency against the LK-01 SLA (`P95 < 200ms`). |
+| **Throughput & Load Balance** | `viralsense_inference_requests_total` | Measures RPS and traffic share across all 3 `api-service` replicas. |
+| **Resource Utilization** | `process_cpu_seconds_total`, `process_resident_memory_bytes` | Monitors per-replica CPU % and resident RAM usage (MB). |
+| **Data Drift & Decay** | `viralsense_prediction_probability`, `viralsense_prediction_confidence`, `viralsense_predictions_class_total`, `viralsense_input_engagement_rate` | Detects score distribution shifts, confidence drops, class imbalance anomalies, and input covariate shift. |
+
+### Running the Monitoring Stack & Load Simulation
+
+```bash
+# 1. Start the full 5-service stack (mlflow-server, 3x api-service, nginx-lb, prometheus, grafana)
+docker compose up -d --build
+
+# 2. Verify all containers and replicas are healthy
+docker compose ps
+
+# 3. Simulate balanced production traffic & data drift across the 3 replicas
+python scripts/simulate_monitoring_load.py --normal 180 --drift 120 --interval 0.15
+
+# 4. Inspect Prometheus targets & Grafana dashboard
+#    Prometheus UI : http://localhost:9091/targets
+#    Grafana UI    : http://localhost:3001/d/viralsense-observability (user/pass: admin/admin)
+```
+
+### Detecting Model Decay from the Dashboard
+
+Because short-form video labels mature slowly (*label latency* of 3–7 days), the Grafana dashboard detects early **model decay** without waiting for ground-truth labels:
+1. **Covariate Shift**: Shifts in `viralsense_input_engagement_rate` indicate incoming video behavior no longer matches training distributions.
+2. **Prediction & Confidence Drift**: A drop in `viralsense_prediction_confidence` (`2 * |p - 0.5|`) toward `0` or clustering of `viralsense_prediction_probability` around `0.5` signals increasing decision uncertainty.
+3. **Class Ratio Anomaly**: Sudden spikes or collapses in `viralsense_predictions_class_total` (`viral` vs `non_viral` rate) relative to historical baselines point to concept drift and trigger Continual Learning retraining.
+
+> [!NOTE]
+> Complete observability screenshots and monitoring analysis are available in **[docs/observability_monitoring_report.pdf](docs/observability_monitoring_report.pdf)**.
+
+---
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

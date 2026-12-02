@@ -34,8 +34,8 @@ COPY mlflow.db /app/mlflow.db
 # Siapkan direktori penyimpanan volume
 RUN mkdir -p /mlflow /mlflow/artifacts /app/data
 
-# Buka port 8000 (FastAPI Inference) dan 5000 (MLflow Tracking)
-EXPOSE 8000 5000
+# Buka port 8000 / 8080 (FastAPI Inference) dan 5000 (MLflow Tracking)
+EXPOSE 8000 8080 5000
 
 # Perintah default: menjalankan FastAPI Inference Service via Uvicorn
 CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
