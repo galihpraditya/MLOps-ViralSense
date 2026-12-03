@@ -175,7 +175,7 @@ def generate_pdf() -> Path:
     story.append(Paragraph("LAPORAN OBSERVABILITAS &amp; MONITORING MODEL ML", title_style))
     story.append(
         Paragraph(
-            "Integrasi Prometheus &amp; Grafana pada Layanan Model ViralSense 3 Replika (LK-10 / LK-11)",
+            "Integrasi Prometheus &amp; Grafana pada Layanan Model ViralSense 3 Replika (LK-11)",
             subtitle_style,
         )
     )

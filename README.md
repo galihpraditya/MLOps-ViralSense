@@ -607,7 +607,7 @@ docker compose up -d --scale api-service=3
 
 ---
 
-## 11. Proactive Model Observability with Prometheus & Grafana
+## 11. Proactive Model Observability with Prometheus & Grafana (LK-11)
 
 ViralSense extends its 3-replica serving stack with automated metrics scraping (**Prometheus v2.50.0**) and real-time visualization (**Grafana 10.3.3**) to bridge technical metrics from LK-01 (latency, throughput, CPU/RAM, and prediction quality) into production dashboards.
 
