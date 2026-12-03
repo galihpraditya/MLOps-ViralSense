@@ -243,4 +243,5 @@ mlflow.db-journal
 docs/*.pdf
 docs/*.docx
 !docs/docker_orchestration_report.pdf
+!docs/observability_monitoring_report.pdf
 

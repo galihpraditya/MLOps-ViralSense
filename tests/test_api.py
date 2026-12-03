@@ -139,6 +139,62 @@ class TestViralSenseAPI(unittest.TestCase):
         response = self.client.post("/predict", json=payload)
         self.assertEqual(response.status_code, 422)
 
+    def test_ping_endpoint(self):
+        """Memastikan endpoint /ping kompatibel MLflow Serving merespons 200 OK."""
+        response = self.client.get("/ping")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("replica", data)
+
+    def test_invocations_endpoint(self):
+        """Memastikan endpoint /invocations memproses format dataframe_split MLflow."""
+        payload = {
+            "dataframe_split": {
+                "columns": [
+                    "duration_seconds",
+                    "video_age_hours",
+                    "engagement_rate",
+                    "comment_to_like_ratio",
+                    "caption_length",
+                    "word_count",
+                    "has_hook_question",
+                ],
+                "data": [
+                    [15, 4.5, 0.125, 0.18, 95, 14, 1],
+                    [58, 144.0, 0.008, 0.015, 210, 32, 0],
+                ],
+            }
+        }
+        response = self.client.post("/invocations", json=payload)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["predictions"], [1, 0])
+
+    def test_metrics_endpoint(self):
+        """Memastikan endpoint /metrics mengekspos metrik Prometheus yang valid."""
+        # Picu minimal satu inferensi agar histogram dan counter terisi
+        self.client.post(
+            "/predict",
+            json={
+                "duration_seconds": 15,
+                "video_age_hours": 4.5,
+                "engagement_rate": 0.125,
+                "comment_to_like_ratio": 0.18,
+                "caption_length": 95,
+                "word_count": 14,
+                "has_hook_question": 1,
+            },
+        )
+        response = self.client.get("/metrics")
+        self.assertEqual(response.status_code, 200)
+        body = response.text
+        self.assertIn("viralsense_inference_requests_total", body)
+        self.assertIn("viralsense_inference_latency_seconds_bucket", body)
+        self.assertIn("viralsense_prediction_probability_bucket", body)
+        self.assertIn("viralsense_predictions_class_total", body)
+        self.assertIn("viralsense_model_info", body)
+
 
 if __name__ == "__main__":
     unittest.main()
